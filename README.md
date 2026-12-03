@@ -11,9 +11,11 @@ L'audio per singola applicazione usa le API WASAPI *process loopback* (Windows 1
 
 ## Per gli amici
 
-Installano `Cullary-Setup.exe`, aprono Cullary e scelgono **Registrati**. Non serve configurare nulla: il server è sempre online su Cloudflare.
+Installano `Cullary-Setup.exe`, aprono Cullary e scelgono **Registrati**. Non serve configurare nulla: il server gira su un telefono di casa sempre acceso.
 
 L'installer non è firmato, quindi Windows SmartScreen mostra un avviso: si apre con "Ulteriori informazioni" → "Esegui comunque".
+
+Su Android installano `Cullary.apk` (Android 7 o successivo). La prima volta il telefono chiede di consentire l'installazione da quella fonte (browser o file manager). Su Android ci sono chiamate, chat e webcam; la condivisione di schermo e app c'è solo su PC.
 
 ## Struttura
 
@@ -22,8 +24,37 @@ L'installer non è firmato, quindi Windows SmartScreen mostra un avviso: si apre
 | `server/` | Cloudflare Worker + Durable Object (SQLite): account, canali, chat, signaling WebRTC, credenziali TURN |
 | `app/` | Client Electron: interfaccia e WebRTC peer-to-peer |
 | `native/` | `apploopback.exe`, un helper C++ che cattura l'audio di un processo |
+| `mobile/` | App Android (Capacitor): riusa `app/index.html`, `style.css` e `renderer.js`; `mobile.js` sostituisce le parti di Electron |
 
-Il server pubblicato è `wss://cullary.cullary-server.workers.dev` ed è scritto nell'app in `app/renderer.js`.
+## App Android
+
+Serve JDK 21 e Android SDK (qui in `D:\Android`). Con `JAVA_HOME`, `ANDROID_HOME` e `GRADLE_USER_HOME` impostati:
+
+```
+cd mobile
+npm install
+npm run apk
+```
+
+L'APK firmato esce in `mobile/android/app/build/outputs/apk/release/app-release.apk`. Prima di compilare, alza `versionCode` e `versionName` in `mobile/android/app/build.gradle`.
+
+La firma usa `D:\Android\keys\cullary-release.jks`, con le password in `mobile/android/keystore.properties` (escluso da git). **Non perdere la chiave**: gli aggiornamenti devono essere firmati con la stessa, altrimenti Android non li installa sopra la versione vecchia.
+
+In chiamata l'app avvia un servizio in primo piano (`CallService`, con la notifica "In chiamata") che tiene attivi microfono e webcam anche con l'app in secondo piano. Se Gradle dà "Unable to establish loopback connection", imposta `TEMP`/`TMP` su una cartella senza nomi abbreviati (es. `D:\Android\tmp`).
+
+Il server pubblicato è `wss://cullary-xandred.duckdns.org:16443` ed è scritto nell'app in `app/renderer.js`.
+
+## Server sul telefono (attuale)
+
+`server/node-server.js` è la versione Node di `worker.js` (stesso protocollo, SQLite con `node:sqlite`, niente TURN quindi nessun costo). Gira su un OnePlus con Termux:
+
+- servizio `cullary` (termux-services) in `~/cullary`, su `127.0.0.1:3000`; la parola d'ordine sta in `~/cullary/.env` (`ACCESS_WORD=...`)
+- servizio `caddy` (`~/caddy/Caddyfile`) per l'HTTPS sulla porta 8443; la iliadbox inoltra la porta esterna 16443 (l'IPv4 Iliad è condiviso, porte 16384–24575)
+- cron: `~/bin/duckdns-update` ogni 5 minuti (IP di casa), `~/bin/cert-renew` ogni notte (certificato Let's Encrypt via DuckDNS con `lego`)
+
+Aggiornare il server: copia `node-server.js` in `~/cullary` e riavvia con `sv restart cullary`. Prova: `node node-server.test.js`.
+
+`worker.js` (Cloudflare) resta nel repo ma non è più usato.
 
 ## Sviluppo
 

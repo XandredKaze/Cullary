@@ -210,3 +210,28 @@ dialog::backdrop { background: #000b; }
   #settings .tabs #logout { margin-top: 0; }
   #settings .panes { padding: 0 16px 16px; }
 }
+
+/* telefono (app Android, o finestra strettissima): un pannello alla volta */
+#back { display: none; }
+@media (max-width: 600px) {
+  #app { padding: 0; gap: 0; height: 100dvh; }
+  #app > .panel { border-radius: 0; border: 0; }
+  aside { width: 100%; padding-top: max(18px, env(safe-area-inset-top)); }
+  body:not(.in-voice).show-chat aside, body:not(.in-voice):not(.show-chat) #chat-col, body.in-voice aside { display: none; }
+  #back { display: inline-flex; }
+  body:not(.in-voice) #chat-col { flex: 1; }
+  body.in-voice #chat-col { position: fixed; inset: 0; width: auto; box-shadow: none; z-index: 5; }
+  main { padding: 0 10px 10px; }
+  header { min-height: 60px; gap: 10px; }
+  header h3 { font-size: 1.2em; }
+  #call-info { display: none; }
+  #stage { gap: 10px; padding: 10px 0; }
+  #controls { gap: 6px; padding: 6px; border-radius: 16px; }
+  #controls button { padding: .75em; }
+  #controls .sep { display: none; }
+  .chan-join { opacity: 1; }
+  #settings[open] { width: 100vw; height: 100dvh; max-width: none; max-height: none; border-radius: 0; }
+}
+/* app Android: niente condivisione schermo/app, schermo intero e scelta dell'uscita audio (li gestisce Android) */
+.mobile #screen, .mobile #app-share, .mobile #audio, .mobile #call-fullscreen, .mobile #controls .sep,
+.mobile .tile .fs, .mobile label:has(#dev-out) { display: none !important; }

@@ -1,0 +1,17 @@
+{
+  "name": "cullary-mobile",
+  "private": true,
+  "description": "Cullary per Android: la stessa interfaccia dell'app per PC dentro Capacitor",
+  "scripts": {
+    "build": "node build.mjs && npx cap sync android",
+    "apk": "npm run build && cd android && gradlew.bat assembleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "8.6.2",
+    "@capacitor/app": "8.1.2",
+    "@capacitor/core": "8.6.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "8.6.2"
+  }
+}

@@ -1,0 +1,6 @@
+{
+  "appId": "com.cullary.app",
+  "appName": "Cullary",
+  "webDir": "www",
+  "android": { "backgroundColor": "#0b0b13" }
+}

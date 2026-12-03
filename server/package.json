@@ -1,9 +1,14 @@
 {
   "name": "cullary-server",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "wrangler dev",
-    "deploy": "wrangler deploy"
+    "deploy": "wrangler deploy",
+    "node": "node node-server.js"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
   },
   "devDependencies": {
     "wrangler": "^4.165.0"

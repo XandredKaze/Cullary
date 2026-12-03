@@ -20,6 +20,7 @@ const ICON = Object.fromEntries(Object.entries({
   maximize: '<path d="M8 3H5a2 2 0 0 0-2 2v3M21 8V5a2 2 0 0 0-2-2h-3M3 16v3a2 2 0 0 0 2 2h3M16 21h3a2 2 0 0 0 2-2v-3"/>',
   hangup: '<path d="M2.5 14.5c5.2-4.6 13.8-4.6 19 0l-2.4 2.8-3.6-1.3v-2.6a12 12 0 0 0-7 0V16l-3.6 1.3z"/>',
   x: '<path d="M18 6L6 18M6 6l12 12"/>',
+  back: '<path d="M15 18l-6-6 6-6"/>',
   send: '<path d="M22 2L11 13M22 2l-7 20-4-9-9-4z"/>',
   wave: '<path d="M4 10v4M8 7v10M12 4v16M16 7v10M20 10v4"/>',
 }).map(([k, v]) => [k, `<svg viewBox="0 0 24 24" aria-hidden="true">${v}</svg>`]));
@@ -28,8 +29,9 @@ document.querySelectorAll('[data-icon]').forEach(i => (i.innerHTML = ICON[i.data
 
 let ICE = [{ urls: 'stun:stun.l.google.com:19302' }]; // sostituito dai server TURN che manda il server
 
-// indirizzo fisso del server su Cloudflare (devServer: solo per i test in locale)
-const SERVER = localStorage.devServer || 'wss://cullary.cullary-server.workers.dev';
+// server su un telefono di casa (Termux + Caddy, server/node-server.js); 16443 perché l'IP Iliad è condiviso
+// (devServer: solo per i test in locale)
+const SERVER = localStorage.devServer || 'wss://cullary-xandred.duckdns.org:16443';
 let ws, me = null, current = null, myVoice = null, channels = [], voice = {}, online = [], profiles = {}, msgs = [];
 const peers = new Map();   // nome -> { name, pc, polite, makingOffer, ignoreOffer, senders }
 const tiles = new Map();   // stream.id -> riquadro
@@ -144,7 +146,7 @@ function renderChannels() {
     const inCall = myVoice === c, members = membersOf(c);
     const li = el('li', { className: `chan ${c === current ? 'active' : ''} ${unread.has(c) ? 'unread' : ''}` },
       el('div', { className: 'chan-row' },
-        el('button', { className: 'chan-name', title: 'Apri la chat di ' + c, onclick: () => select(c) }, icon('volume'), c),
+        el('button', { className: 'chan-name', title: 'Apri la chat di ' + c, onclick: () => { select(c); document.body.classList.add('show-chat'); } }, icon('volume'), c),
         ...(members.length ? [el('span', { className: 'badge', textContent: 'LIVE' })] : []),
         el('button', { className: 'chan-join' + (inCall ? ' leave' : ''), textContent: inCall ? 'Esci' : 'Entra', ariaLabel: (inCall ? 'Esci dalla chiamata ' : 'Entra in chiamata ') + c, onclick: () => inCall ? leaveVoice() : joinVoice(c) })));
     if (members.length) li.append(el('div', { className: 'members' }, ...members.map(u => person(u, 'small'))));
@@ -205,6 +207,9 @@ function setChat(open) {
 }
 $('#toggle-chat').onclick = () => setChat(!prefs.chatOpen);
 $('#close-chat').onclick = () => setChat(false);
+// telefono: si vede un pannello alla volta, "indietro" torna alla lista dei canali (o chiude la chat in chiamata)
+const phone = matchMedia('(max-width: 600px)');
+$('#back').onclick = () => (myVoice ? setChat(false) : document.body.classList.remove('show-chat'));
 $('#join-current').onclick = () => current && joinVoice(current);
 
 // ---------- dispositivi audio/video ----------
@@ -262,7 +267,7 @@ async function joinVoice(c) {
   myVoice = c;
   $('#call-title').textContent = c;
   document.body.classList.add('in-voice');
-  setChat(prefs.chatOpen);
+  setChat(phone.matches ? false : prefs.chatOpen); // sul telefono la chat coprirebbe la chiamata
   showStream(me, local.mic, 'mic');
   send({ t: 'join_voice', channel: c });
   updateButtons();
