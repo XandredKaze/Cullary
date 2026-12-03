@@ -3,7 +3,7 @@ import { cpSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 
 rmSync('www', { recursive: true, force: true });
 mkdirSync('www');
-for (const f of ['style.css', 'renderer.js', 'pcm-worklet.js']) cpSync(`../app/${f}`, `www/${f}`);
+for (const f of ['style.css', 'renderer.js', 'pcm-worklet.js', 'icon.png']) cpSync(`../app/${f}`, `www/${f}`);
 cpSync('mobile.js', 'www/mobile.js');
 cpSync('node_modules/@capacitor/core/dist/capacitor.js', 'www/capacitor.js');
 let html = readFileSync('../app/index.html', 'utf8')
