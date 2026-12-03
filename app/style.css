@@ -1,6 +1,8 @@
 :root, [data-theme="dark"] { color-scheme: dark; --bg: #0b0b13; --panel: #12121c; --panel-2: #1a1a27; --hover: #24243450; --line: #23233380; --text: #ecebf5; --muted: #8d8ca6; }
 [data-theme="light"] { color-scheme: light; --bg: #e9eaf0; --panel: #ffffff; --panel-2: #f1f2f6; --hover: #e4e5ec; --line: #dfe0e8; --text: #1c1c2a; --muted: #686a80; }
 [data-theme="black"] { color-scheme: dark; --bg: #000000; --panel: #0a0a0d; --panel-2: #141418; --hover: #22222a; --line: #1e1e25; --text: #ececf0; --muted: #868694; }
+/* margini di sistema (barra di stato, barra dei gesti): Capacitor li passa come variabili, il browser come env() */
+:root { --sat: var(--safe-area-inset-top, env(safe-area-inset-top, 0px)); --sab: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px)); }
 :root { --accent: #b49cff; --on-accent: #17121f; --live: #c6f432; --online: #7ee35a; --danger: #e5394a; --radius: 18px; }
 
 * { box-sizing: border-box; }
@@ -213,13 +215,14 @@ dialog::backdrop { background: #000b; }
 /* telefono (app Android, o finestra strettissima): un pannello alla volta */
 #back { display: none; }
 @media (max-width: 600px) {
-  #app { padding: 0; gap: 0; height: 100dvh; }
+  body { background: var(--panel); }
+  #app { padding: var(--sat) 0 var(--sab); gap: 0; height: 100dvh; }
   #app > .panel { border-radius: 0; border: 0; }
-  aside { width: 100%; padding-top: max(18px, env(safe-area-inset-top)); }
+  aside { width: 100%; }
   body:not(.in-voice).show-chat aside, body:not(.in-voice):not(.show-chat) #chat-col, body.in-voice aside { display: none; }
   #back { display: inline-flex; }
   body:not(.in-voice) #chat-col { flex: 1; }
-  body.in-voice #chat-col { position: fixed; inset: 0; width: auto; box-shadow: none; z-index: 5; }
+  body.in-voice #chat-col { position: fixed; inset: var(--sat) 0 var(--sab); width: auto; box-shadow: none; z-index: 5; }
   main { padding: 0 10px 10px; }
   header { min-height: 60px; gap: 10px; }
   header h3 { font-size: 1.2em; }
@@ -229,13 +232,14 @@ dialog::backdrop { background: #000b; }
   #controls button { padding: .75em; }
   #controls .sep { display: none; }
   .chan-join { opacity: 1; }
-  #settings[open] { width: 100vw; height: 100dvh; max-width: none; max-height: none; border-radius: 0; }
+  #settings[open] { width: 100vw; height: 100dvh; max-width: none; max-height: none; border-radius: 0; padding: var(--sat) 0 var(--sab); }
+  #settings .close { top: calc(var(--sat) + 10px); }
 }
 /* app Android: niente condivisione schermo/app, schermo intero e scelta dell'uscita audio (li gestisce Android) */
 .mobile #screen, .mobile #app-share, .mobile #audio, .mobile #call-fullscreen, .mobile #controls .sep,
 .mobile .tile .fs, .mobile label:has(#dev-out) { display: none !important; }
 
 /* avviso di aggiornamento */
-#update { position: fixed; top: 20px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px); padding: 8px 8px 8px 16px; background: var(--panel-2); border: 1px solid var(--accent); border-radius: 14px; box-shadow: 0 8px 30px #0008; z-index: 30; }
+#update { position: fixed; top: calc(var(--sat) + 20px); left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 12px; max-width: calc(100vw - 32px); padding: 8px 8px 8px 16px; background: var(--panel-2); border: 1px solid var(--accent); border-radius: 14px; box-shadow: 0 8px 30px #0008; z-index: 30; }
 #update[hidden] { display: none; }
 #update-text { font-weight: 600; }
