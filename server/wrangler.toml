@@ -1,6 +1,9 @@
 name = "cullary"
 main = "worker.js"
 compatibility_date = "2025-09-01"
+# spento il 2026-12-03: il server ora è sul telefono (node-server.js). Il Worker e i suoi dati restano su Cloudflare
+# ma non sono raggiungibili; per riaccenderlo metti true e lancia "npx wrangler deploy".
+workers_dev = false
 
 [[durable_objects.bindings]]
 name = "HUB"
