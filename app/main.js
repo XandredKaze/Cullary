@@ -1,4 +1,5 @@
 const { app, BrowserWindow, ipcMain, desktopCapturer, session } = require('electron');
+const { autoUpdater } = require('electron-updater');
 const { spawn } = require('node:child_process');
 const { existsSync } = require('node:fs');
 const http = require('node:http');
@@ -22,7 +23,24 @@ app.whenReady().then(() => {
   });
   win.loadFile('index.html');
   remote.listen(REMOTE_PORT, '127.0.0.1');
+  checkUpdates();
 });
+
+// ---------- aggiornamento automatico (release GitHub, file latest.yml) ----------
+// Scarica in sottofondo; si installa alla chiusura, oppure subito con "Riavvia ora" nell'avviso.
+// CULLARY_UPDATE_URL serve solo per provare un aggiornamento da una cartella locale.
+let ready = null;
+function checkUpdates() {
+  if (!app.isPackaged) return;
+  if (process.env.CULLARY_UPDATE_URL) autoUpdater.setFeedURL({ provider: 'generic', url: process.env.CULLARY_UPDATE_URL });
+  autoUpdater.on('update-downloaded', i => { ready = { version: i.version }; win?.webContents.send('update', ready); });
+  autoUpdater.on('error', e => console.error('aggiornamento:', e.message));
+  win.webContents.on('did-finish-load', () => ready && win.webContents.send('update', ready));
+  const check = () => autoUpdater.checkForUpdates().catch(() => {}); // offline: si riprova dopo
+  check();
+  setInterval(check, 6 * 3600e3);
+}
+ipcMain.handle('update-install', () => ready && autoUpdater.quitAndInstall(true, true));
 app.on('window-all-closed', () => app.quit());
 app.on('will-quit', () => helpers.forEach(p => p.kill()));
 

@@ -486,6 +486,21 @@ const REMOTE = {
 };
 native.onRemote(cmd => myVoice && REMOTE[cmd]?.());
 
+// aggiornamenti: PC = già scaricato, si installa riavviando (o da solo alla chiusura); Android = si scarica e si installa con un tocco
+native.onUpdate?.(({ version, download }) => {
+  $('#update-text').textContent = download ? `Cullary ${version} è disponibile` : `Cullary ${version} è pronto`;
+  $('#update-btn').textContent = download ? 'Aggiorna' : 'Riavvia ora';
+  $('#update-btn').disabled = false;
+  $('#update').hidden = false;
+});
+$('#update-btn').onclick = async () => {
+  const btn = $('#update-btn'), label = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Attendi…';
+  try { await native.installUpdate(); } catch (e) { status('Aggiornamento: ' + e.message); }
+  btn.disabled = false; btn.textContent = label;
+};
+$('#update-later').onclick = () => ($('#update').hidden = true);
+
 document.addEventListener('keydown', e => {
   if (!me || !e.ctrlKey) return;
   const k = e.key.toLowerCase();

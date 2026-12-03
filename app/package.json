@@ -8,12 +8,17 @@
   "private": true,
   "scripts": {
     "start": "electron .",
-    "dist": "electron-builder --win"
+    "dist": "electron-builder --win --publish never"
   },
-  "version": "0.4.0",
+  "version": "0.5.0",
   "build": {
     "appId": "com.cullary.app",
     "productName": "Cullary",
+    "publish": {
+      "provider": "github",
+      "owner": "XandredKaze",
+      "repo": "Cullary"
+    },
     "files": [
       "*.js",
       "*.html",
@@ -39,5 +44,8 @@
       "shortcutName": "Cullary",
       "artifactName": "Cullary-Setup.exe"
     }
+  },
+  "dependencies": {
+    "electron-updater": "6.8.12"
   }
 }

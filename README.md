@@ -17,6 +17,8 @@ L'installer non è firmato, quindi Windows SmartScreen mostra un avviso: si apre
 
 Su Android installano `Cullary.apk` (Android 7 o successivo). La prima volta il telefono chiede di consentire l'installazione da quella fonte (browser o file manager). Su Android ci sono chiamate, chat e webcam; la condivisione di schermo e app c'è solo su PC.
 
+Dalla 0.5.0 gli aggiornamenti arrivano da soli. Su PC Cullary scarica la nuova versione in background e mostra "Riavvia ora" (oppure la installa alla chiusura). Su Android compare "Aggiorna": l'app scarica l'APK e apre l'installatore di Android. La prima volta Android chiede di consentire a Cullary di installare app.
+
 ## Struttura
 
 | Cartella | Cosa contiene |
@@ -78,6 +80,14 @@ Per far usare all'app il server locale, nella console di DevTools (Ctrl+Shift+I)
 
 - Server: `cd server && npm run deploy`. La prima volta serve `npx wrangler login`.
 - Installer: `cd app && npm run dist`, che produce `app\dist\Cullary-Setup.exe`.
+- Release su GitHub (tag `vX.Y.Z`, uguale alla versione in `app/package.json` e `build.gradle`) con questi allegati, tutti obbligatori per l'aggiornamento automatico:
+  - `Cullary-Setup.exe`
+  - `Cullary-Setup.exe.blockmap`
+  - `latest.yml`: letto da `electron-updater` sul PC
+  - `Cullary.apk`: l'APK release, letto da `UpdaterPlugin` su Android
+- Per provare un aggiornamento senza pubblicarlo:
+  - PC: avvia Cullary con `CULLARY_UPDATE_URL=http://host/cartella/`, una cartella che contiene `latest.yml` e l'installer.
+  - Android: imposta `localStorage.updateFeed` su un JSON con la stessa forma della release GitHub.
 
 ## Plugin Stream Dock (VSD Craft / Mirabox)
 

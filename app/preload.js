@@ -8,4 +8,6 @@ contextBridge.exposeInMainWorld('native', {
   onPcm: cb => ipcRenderer.on('pcm', (_e, id, data) => cb(id, data)),
   onRemote: cb => ipcRenderer.on('remote', (_e, cmd) => cb(cmd)),
   remoteState: s => ipcRenderer.send('remote-state', s),
+  onUpdate: cb => ipcRenderer.on('update', (_e, info) => cb(info)), // { version }: scaricato e pronto
+  installUpdate: () => ipcRenderer.invoke('update-install'),
 });
