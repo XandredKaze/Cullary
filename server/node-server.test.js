@@ -4,9 +4,10 @@ import { spawn } from 'node:child_process';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
+import { createHmac } from 'node:crypto';
 
 const PORT = 3999, DB = join(tmpdir(), `cullary-test-${Date.now()}.db`);
-const srv = spawn(process.execPath, ['node-server.js'], { env: { ...process.env, PORT, DB, ACCESS_WORD: 'Prova' }, stdio: 'inherit' });
+const srv = spawn(process.execPath, ['node-server.js'], { env: { ...process.env, PORT, DB, ACCESS_WORD: 'Prova', TURN_SECRET: 'segreto-di-prova-123', TURN_URL: 'ponte.prova:19478' }, stdio: 'inherit' });
 await new Promise(r => setTimeout(r, 800));
 
 function client() {
@@ -25,7 +26,13 @@ try {
 
   a.send({ t: 'register', user: 'anna', pass: 'segreta1', word: ' prova ' });
   const ra = await a.next('ready');
-  assert.equal(ra.user, 'anna'); assert.deepEqual(ra.channels, ['generale']); assert.equal(ra.ice, null);
+  assert.equal(ra.user, 'anna'); assert.deepEqual(ra.channels, ['generale']);
+  // permesso per il ponte TURN: "scadenza:nome" e la sua firma con TURN_SECRET
+  const turnEntry = ra.ice.find(s => s.username);
+  assert.match(turnEntry.username, /^\d+:anna$/);
+  assert.ok(Number(turnEntry.username.split(':')[0]) > Date.now() / 1000 + 3600);
+  assert.equal(turnEntry.credential, createHmac('sha1', 'segreto-di-prova-123').update(turnEntry.username).digest('base64'));
+  assert.deepEqual(turnEntry.urls, ['turn:ponte.prova:19478?transport=udp', 'turn:ponte.prova:19478?transport=tcp']);
   b.send({ t: 'register', user: 'bruno', pass: 'segreta2', word: 'Prova' });
   await b.next('ready');
 

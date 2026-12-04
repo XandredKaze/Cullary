@@ -1,10 +1,12 @@
 // Cullary server per Node (es. Termux su un telefono Android): stesso protocollo di worker.js, senza Cloudflare.
 // Ascolta solo su 127.0.0.1: da internet ci si arriva passando da Caddy (HTTPS), che inoltra qui.
-// Variabili: ACCESS_WORD (obbligatoria per registrarsi/accedere), PORT (default 3000), DB (default ./cullary.db).
-// Niente TURN: solo connessioni dirette (STUN), così nessuno può consumare banda a pagamento.
+// Variabili: ACCESS_WORD (obbligatoria per registrarsi/accedere), PORT (default 3000), DB (default ./cullary.db),
+// TURN_SECRET e TURN_URL (facoltative: il ponte TURN di server/turn, es. cullary-xandred.duckdns.org:19478).
+// Con TURN_SECRET chi fa l'accesso riceve un permesso di 24 ore per il ponte: voce e video passano anche quando
+// le due reti non si collegano direttamente. Il ponte è tuo (sul telefono), quindi niente banda a pagamento.
 import http from 'node:http';
 import { DatabaseSync } from 'node:sqlite';
-import { randomBytes, pbkdf2, timingSafeEqual } from 'node:crypto';
+import { randomBytes, pbkdf2, timingSafeEqual, createHmac } from 'node:crypto';
 import { promisify } from 'node:util';
 import { WebSocketServer } from 'ws';
 
@@ -32,6 +34,14 @@ const sameHash = (a, b) => a.length === b.length && timingSafeEqual(Buffer.from(
 const clients = new Set(); // ws con .name e .voice
 const sockets = () => [...clients].filter(ws => ws.readyState === ws.OPEN && ws.name);
 const send = (ws, m) => { try { ws.send(JSON.stringify(m)); } catch {} };
+// server ICE per chi ha fatto l'accesso: STUN e TURN del ponte, con credenziali "scadenza:nome" (TURN REST API)
+const TURN = process.env.TURN_SECRET ? (process.env.TURN_URL || 'cullary-xandred.duckdns.org:19478') : '';
+const ice = name => {
+  if (!TURN) return null;
+  const username = `${Math.floor(Date.now() / 1000) + 86400}:${name}`;
+  const credential = createHmac('sha1', process.env.TURN_SECRET).update(username).digest('base64');
+  return [{ urls: `stun:${TURN}` }, { urls: [`turn:${TURN}?transport=udp`, `turn:${TURN}?transport=tcp`], username, credential }];
+};
 const broadcast = m => { for (const ws of sockets()) send(ws, m); };
 const state = () => {
   const s = sockets();
@@ -79,7 +89,7 @@ async function onMessage(ws, raw) {
     if (m.t !== 'auth') run('INSERT INTO tokens VALUES (?, ?)', token, name);
     for (const s of sockets()) if (s.name === name) { s.name = s.voice = null; s.close(4000, 'Accesso da un altro dispositivo'); }
     ws.name = name;
-    send(ws, { t: 'ready', user: name, token, channels: channelList(), profiles: profiles(), ice: null });
+    send(ws, { t: 'ready', user: name, token, channels: channelList(), profiles: profiles(), ice: ice(name) });
     return state();
   }
 
