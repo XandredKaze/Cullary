@@ -38,6 +38,7 @@ const kinds = new Map();   // stream.id remoto -> mic | cam | screen | app | aud
 const local = {};          // mic | cam | screen | app | audio -> MediaStream
 const cleanup = {};        // chiave -> stop dell'audio nativo
 const unread = new Set();
+const prox = new Map();    // canale "minecraft": nome -> volume 0..1 secondo la distanza nel gioco (lo manda il server)
 let deafened = false, chatUnseen = 0;
 
 // ---------- preferenze salvate su questo PC ----------
@@ -102,6 +103,7 @@ function handle(m) {
       if (myVoice && !prefs.chatOpen) { chatUnseen++; $('#toggle-chat').dataset.badge = chatUnseen; }
       break;
     case 'signal': onSignal(m.from, m.data); break;
+    case 'prox': prox.clear(); for (const [n, g] of Object.entries(m.gains || {})) prox.set(n, Math.max(0, Math.min(1, +g || 0))); applyVolumes(); break;
   }
 }
 
@@ -374,7 +376,7 @@ function showStream(owner, stream, localKey) {
     tile.applyVolume = () => {
       const s = state();
       range.value = s.v;
-      if (kind() !== 'cam') { video.volume = s.v / 100; video.muted = s.m || deafened; }
+      if (kind() !== 'cam') { video.volume = s.v / 100 * (kind() === 'mic' && myVoice?.toLowerCase() === 'minecraft' ? prox.get(owner) ?? 1 : 1); video.muted = s.m || deafened; }
       muteBtn.replaceChildren(icon(s.m || !s.v ? 'volumeX' : 'volume'));
       range.ariaLabel = `Volume di ${label.textContent}`; range.ariaValueText = s.v + '%';
     };

@@ -9,6 +9,8 @@ import { DatabaseSync } from 'node:sqlite';
 import { randomBytes, pbkdf2, timingSafeEqual, createHmac } from 'node:crypto';
 import { promisify } from 'node:util';
 import { WebSocketServer } from 'ws';
+import { readFileSync } from 'node:fs';
+import net from 'node:net';
 
 const PORT = Number(process.env.PORT || 3000);
 const db = new DatabaseSync(process.env.DB || 'cullary.db');
@@ -118,7 +120,7 @@ async function onMessage(ws, raw) {
     case 'join_voice': {
       const c = row('SELECT name FROM channels WHERE name = ?', String(m.channel));
       if (!c) return;
-      ws.voice = c.name;
+      ws.voice = c.name; ws.prox = null;
       return state();
     }
     case 'profile': {
@@ -129,7 +131,7 @@ async function onMessage(ws, raw) {
       return broadcast({ t: 'profile', user: me, profile: { nick, avatar, border } });
     }
     case 'leave_voice':
-      ws.voice = null;
+      ws.voice = ws.prox = null;
       return state();
     case 'signal': {
       // inoltra offerte/risposte/ICE solo tra utenti nella stessa chiamata
@@ -153,6 +155,77 @@ wss.on('connection', ws => {
 });
 // connessioni morte (telefono di un amico che perde rete): ping ogni 30 s, chiuse se non rispondono
 setInterval(() => { for (const ws of clients) { if (!ws.alive) ws.terminate(); else { ws.alive = false; ws.ping(); } } }, 30_000);
+
+// ---------- voce di prossimità con Minecraft ----------
+// MC_PROPS: il server.properties del server Minecraft (con enable-rcon=true). Nel canale "minecraft" ognuno sente
+// gli altri più piano man mano che si allontanano nel gioco: pieno fino a NEAR blocchi, zero da FAR in poi
+// (o se sono in un'altra dimensione). Chi non è nel gioco si sente a volume pieno.
+// Il giocatore di un utente è quello con lo stesso nome, o con lo stesso soprannome di Cullary (maiuscole ignorate).
+const MC_CHANNEL = 'minecraft', NEAR = 4, FAR = 32;
+function rcon(props) {
+  let sock = null, buf = Buffer.alloc(0), waiting = null;
+  const packet = (id, type, s) => {
+    const b = Buffer.alloc(14 + Buffer.byteLength(s));
+    b.writeInt32LE(10 + Buffer.byteLength(s), 0); b.writeInt32LE(id, 4); b.writeInt32LE(type, 8); b.write(s, 12);
+    return b;
+  };
+  const open = () => new Promise((resolve, reject) => {
+    const p = Object.fromEntries(readFileSync(props, 'utf8').split('\n').map(l => l.trim().split('=')));
+    const s = net.connect(Number(p['rcon.port'] || 25575), '127.0.0.1');
+    s.setTimeout(3000, () => s.destroy(new Error('timeout')));
+    s.on('error', e => { sock = null; waiting?.reject(e); waiting = null; reject(e); });
+    s.on('close', () => { sock = null; });
+    // ponytail: una risposta per volta e niente risposte divise in più pacchetti (bastano per ≤ ~30 giocatori)
+    s.on('data', d => {
+      buf = Buffer.concat([buf, d]);
+      while (buf.length >= 4 && buf.length >= buf.readInt32LE(0) + 4) {
+        const len = buf.readInt32LE(0), id = buf.readInt32LE(4), text = buf.toString('utf8', 12, len + 2);
+        buf = buf.subarray(len + 4);
+        const w = waiting; waiting = null;
+        if (w) id === -1 ? w.reject(new Error('password RCON errata')) : w.resolve(text);
+      }
+    });
+    s.on('connect', () => { waiting = { resolve: () => { sock = s; resolve(); }, reject }; s.write(packet(1, 3, (p['rcon.password'] || '').trim())); });
+  });
+  return async cmd => {
+    if (!sock) await open();
+    return new Promise((resolve, reject) => { waiting = { resolve, reject }; sock.write(packet(2, 2, cmd)); });
+  };
+}
+// "Nome has the following entity data: [1.5d, 64.0d, -3.2d]" / "...: "minecraft:overworld""
+function parsePlayers(pos, dim) {
+  const out = {};
+  for (const [, n, x, y, z] of pos.matchAll(/(\w+) has the following entity data: \[(-?[\d.E-]+)d, (-?[\d.E-]+)d, (-?[\d.E-]+)d\]/g)) out[n.toLowerCase()] = { x: +x, y: +y, z: +z };
+  for (const [, n, d] of dim.matchAll(/(\w+) has the following entity data: "([^"]+)"/g)) if (out[n.toLowerCase()]) out[n.toLowerCase()].dim = d;
+  return out;
+}
+function proxGain(a, b) {
+  if (!a || !b) return 1;
+  if (a.dim !== b.dim) return 0;
+  const d = Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z);
+  return d <= NEAR ? 1 : d >= FAR ? 0 : Math.round((1 - (d - NEAR) / (FAR - NEAR)) ** 2 * 100) / 100;
+}
+if (process.env.MC_PROPS) {
+  const cmd = rcon(process.env.MC_PROPS);
+  let busy = false, warned = false;
+  setInterval(async () => {
+    const here = sockets().filter(w => w.voice?.toLowerCase() === MC_CHANNEL);
+    if (busy || here.length < 2) return;
+    busy = true;
+    try {
+      const mc = parsePlayers(await cmd('execute as @a run data get entity @s Pos'), await cmd('execute as @a run data get entity @s Dimension'));
+      warned = false;
+      const nicks = Object.fromEntries(all('SELECT name, nick FROM users').map(r => [r.name, r.nick]));
+      const where = n => mc[n.toLowerCase()] ?? mc[String(nicks[n] ?? '').toLowerCase()];
+      for (const w of here) {
+        const gains = Object.fromEntries(here.filter(o => o !== w).map(o => [o.name, proxGain(where(w.name), where(o.name))]));
+        const now = JSON.stringify(gains);
+        if (now !== w.prox) { w.prox = now; send(w, { t: 'prox', gains }); }
+      }
+    } catch (e) { if (!warned) console.warn('Minecraft non raggiungibile:', e.message); warned = true; }
+    busy = false;
+  }, 250);
+}
 
 if (!process.env.ACCESS_WORD) console.warn("ATTENZIONE: ACCESS_WORD non impostata, nessuno può registrarsi o accedere");
 server.listen(PORT, '127.0.0.1', () => console.log(`Cullary server su ws://127.0.0.1:${PORT}`));

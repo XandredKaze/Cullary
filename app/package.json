@@ -10,7 +10,7 @@
     "start": "electron .",
     "dist": "electron-builder --win --publish never"
   },
-  "version": "0.5.2",
+  "version": "0.6.0",
   "build": {
     "appId": "com.cullary.app",
     "productName": "Cullary",
