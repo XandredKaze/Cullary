@@ -20,8 +20,11 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS tokens(token TEXT PRIMARY KEY, name TEXT);
   CREATE TABLE IF NOT EXISTS channels(name TEXT PRIMARY KEY COLLATE NOCASE);
   CREATE TABLE IF NOT EXISTS messages(id INTEGER PRIMARY KEY, channel TEXT, user TEXT, text TEXT, ts INTEGER);
-  INSERT OR IGNORE INTO channels VALUES('generale');`);
+  CREATE TABLE IF NOT EXISTS stickers(id TEXT PRIMARY KEY, user TEXT, type TEXT, data BLOB);
+  INSERT OR IGNORE INTO channels (name) VALUES('generale');`);
 for (const col of ['nick', 'avatar', 'border']) try { db.exec(`ALTER TABLE users ADD COLUMN ${col} TEXT`); } catch {}
+try { db.exec('ALTER TABLE channels ADD COLUMN icon TEXT'); } catch {}
+try { db.exec('ALTER TABLE messages ADD COLUMN sticker TEXT'); } catch {}
 
 const all = (q, ...a) => db.prepare(q).all(...a);
 const row = (q, ...a) => db.prepare(q).get(...a);
@@ -51,7 +54,18 @@ const state = () => {
 };
 // ponytail: manda tutti i profili a ogni login (avatar ~10 KB l'uno), va bene per un gruppo di amici
 const profiles = () => Object.fromEntries(all('SELECT name, nick, avatar, border FROM users').map(r => [r.name, { nick: r.nick, avatar: r.avatar, border: r.border }]));
+// channels resta un elenco di nomi (le app vecchie si aspettano quello); le icone arrivano a parte
 const channelList = () => all('SELECT name FROM channels ORDER BY name').map(r => r.name);
+const channelIcons = () => Object.fromEntries(all('SELECT name, icon FROM channels WHERE icon IS NOT NULL').map(r => [r.name, r.icon]));
+const channelsMsg = () => ({ t: 'channels', channels: channelList(), icons: channelIcons() });
+const stickerList = () => all('SELECT id, user FROM stickers ORDER BY rowid');
+// icona di un canale: un'emoji (al massimo 16 caratteri) o un'immagine piccola come gli avatar
+const ICON_IMG = /^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/;
+const validIcon = v => typeof v !== 'string' || !v ? null
+  : v.startsWith('data:') ? (v.length <= 100_000 && ICON_IMG.test(v) ? v : undefined)
+  : (v.length <= 16 && !/[\p{Cc}\p{Co}\p{Cn}<>]/u.test(v) ? v.trim() || null : undefined);
+// sticker: immagini (anche animate: GIF, WebP) fino a STICKER_MAX byte, servite su /sticker/<id>
+const STICKER_MAX = 512 * 1024, STICKER_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif'];
 
 async function login(m) {
   if (m.t === 'auth') {
@@ -91,7 +105,7 @@ async function onMessage(ws, raw) {
     if (m.t !== 'auth') run('INSERT INTO tokens VALUES (?, ?)', token, name);
     for (const s of sockets()) if (s.name === name) { s.name = s.voice = null; s.close(4000, 'Accesso da un altro dispositivo'); }
     ws.name = name;
-    send(ws, { t: 'ready', user: name, token, channels: channelList(), profiles: profiles(), ice: ice(name) });
+    send(ws, { t: 'ready', user: name, token, channels: channelList(), icons: channelIcons(), stickers: stickerList(), profiles: profiles(), ice: ice(name) });
     return state();
   }
 
@@ -105,18 +119,47 @@ async function onMessage(ws, raw) {
       return send(ws, { t: 'history', channel, messages });
     }
     case 'msg': {
-      const text = String(m.text ?? '').trim(), channel = String(m.channel);
-      if (!text || text.length > 2000 || !row('SELECT name FROM channels WHERE name = ?', channel)) return;
+      // un messaggio è un testo oppure uno sticker (allora text è "[sticker]", così le app vecchie mostrano almeno quello)
+      const sticker = m.sticker ? row('SELECT id FROM stickers WHERE id = ?', String(m.sticker))?.id : null;
+      const text = sticker ? '[sticker]' : String(m.text ?? '').trim(), channel = String(m.channel);
+      if ((m.sticker && !sticker) || !text || text.length > 2000 || !row('SELECT name FROM channels WHERE name = ?', channel)) return;
       const ts = Date.now();
-      const { id } = row('INSERT INTO messages (channel, user, text, ts) VALUES (?, ?, ?, ?) RETURNING id', channel, me, text, ts);
-      return broadcast({ t: 'msg', id, channel, user: me, text, ts });
+      const { id } = row('INSERT INTO messages (channel, user, text, ts, sticker) VALUES (?, ?, ?, ?, ?) RETURNING id', channel, me, text, ts, sticker);
+      return broadcast({ t: 'msg', id, channel, user: me, text, ts, sticker });
     }
     case 'create_channel': {
       const name = String(m.name ?? '').trim();
       if (!NAME.test(name)) return send(ws, { t: 'error', text: 'Nome canale: 2-24 caratteri tra lettere, numeri, . _ -' });
-      run('INSERT OR IGNORE INTO channels VALUES (?)', name);
-      return broadcast({ t: 'channels', channels: channelList() });
+      run('INSERT OR IGNORE INTO channels (name) VALUES (?)', name);
+      return broadcast(channelsMsg());
     }
+    case 'delete_channel': {
+      // chiunque può cancellare un canale (gruppo di amici), tranne "generale": resta sempre almeno un canale
+      const c = row('SELECT name FROM channels WHERE name = ?', String(m.channel));
+      if (!c) return;
+      if (c.name.toLowerCase() === 'generale') return send(ws, { t: 'error', text: 'Il canale generale non si può cancellare' });
+      run('DELETE FROM messages WHERE channel = ?', c.name);
+      run('DELETE FROM channels WHERE name = ?', c.name);
+      for (const s of sockets()) if (s.voice === c.name) s.voice = s.prox = null;
+      broadcast(channelsMsg());
+      return state();
+    }
+    case 'channel_icon': {
+      const icon = validIcon(m.icon);
+      if (icon === undefined) return send(ws, { t: 'error', text: 'Icona non valida' });
+      run('UPDATE channels SET icon = ? WHERE name = ?', icon, String(m.channel));
+      return broadcast(channelsMsg());
+    }
+    case 'add_sticker': {
+      const [, type, b64] = /^data:([\w/]+);base64,([A-Za-z0-9+/=]+)$/.exec(String(m.data ?? '')) || [];
+      const data = b64 && Buffer.from(b64, 'base64');
+      if (!STICKER_TYPES.includes(type) || !data?.length || data.length > STICKER_MAX) return send(ws, { t: 'error', text: 'Sticker: immagine PNG, JPEG, WebP o GIF fino a 512 KB' });
+      run('INSERT INTO stickers VALUES (?, ?, ?, ?)', randHex(12), me, type, data);
+      return broadcast({ t: 'stickers', stickers: stickerList() });
+    }
+    case 'delete_sticker': // solo chi l'ha aggiunto; i messaggi già mandati mostrano "[sticker]"
+      run('DELETE FROM stickers WHERE id = ? AND user = ?', String(m.id), me);
+      return broadcast({ t: 'stickers', stickers: stickerList() });
     case 'join_voice': {
       const c = row('SELECT name FROM channels WHERE name = ?', String(m.channel));
       if (!c) return;
@@ -142,9 +185,16 @@ async function onMessage(ws, raw) {
   }
 }
 
-const server = http.createServer((req, res) => res.end('Cullary server attivo'));
-// maxPayload: il messaggio più grande è il profilo con avatar (≤100 KB)
-const wss = new WebSocketServer({ server, maxPayload: 256 * 1024 });
+const server = http.createServer((req, res) => {
+  // id casuali da 24 cifre: chi non è nel gruppo non li può indovinare
+  const id = /^\/sticker\/([0-9a-f]{24})$/.exec(req.url)?.[1];
+  const s = id && row('SELECT type, data FROM stickers WHERE id = ?', id);
+  if (!s) return res.end('Cullary server attivo');
+  res.writeHead(200, { 'Content-Type': s.type, 'Cache-Control': 'public, max-age=31536000, immutable', 'X-Content-Type-Options': 'nosniff' });
+  res.end(s.data);
+});
+// maxPayload: il messaggio più grande è uno sticker (≤512 KB, in base64 ~700 KB)
+const wss = new WebSocketServer({ server, maxPayload: 1024 * 1024 });
 wss.on('connection', ws => {
   clients.add(ws);
   ws.alive = true;

@@ -26,6 +26,9 @@ window.native.installUpdate = () => plugins().Updater.install({ url: updateUrl }
   throw e;
 });
 
+// notifica dei nuovi messaggi quando l'app non è davanti (vedi CallServicePlugin.message)
+window.native.notify = (title, body, sound) => plugins().CallService?.message({ title, body, sound }).catch(() => {});
+
 // In chiamata Android deve sapere che l'app usa il microfono anche quando è in secondo piano:
 // CallService mostra la notifica "In chiamata" e tiene vivi microfono e webcam.
 const origState = window.native.remoteState;
@@ -42,6 +45,7 @@ document.addEventListener('DOMContentLoaded', () => {
   plugins().App?.addListener('backButton', () => {
     const b = document.body;
     if (document.querySelector('dialog[open]')) document.querySelector('dialog[open]').close();
+    else if (!document.querySelector('#tray').hidden) document.querySelector('#open-tray').click();
     else if (b.classList.contains('in-voice') && !b.classList.contains('chat-hidden')) document.querySelector('#close-chat').click();
     else if (!b.classList.contains('in-voice') && b.classList.contains('show-chat')) b.classList.remove('show-chat');
     else plugins().App.minimizeApp();

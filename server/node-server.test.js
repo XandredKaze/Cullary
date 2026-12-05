@@ -31,7 +31,8 @@ function client() {
   const ws = new WebSocket(`ws://127.0.0.1:${PORT}`), inbox = [];
   ws.onmessage = e => inbox.push(JSON.parse(e.data));
   const next = async t => { for (let i = 0; i < 100; i++) { const j = inbox.findIndex(m => m.t === t); if (j >= 0) return inbox.splice(j, 1)[0]; await new Promise(r => setTimeout(r, 20)); } throw new Error(`nessun "${t}"`); };
-  return { ws, next, send: m => ws.send(JSON.stringify(m)), open: new Promise(r => { ws.onopen = r; }) };
+  const last = t => inbox.findLast(m => m.t === t);
+  return { ws, next, last, send: m => ws.send(JSON.stringify(m)), open: new Promise(r => { ws.onopen = r; }) };
 }
 
 try {
@@ -77,6 +78,34 @@ try {
   d.send({ t: 'join_voice', channel: 'minecraft' });
   b.send({ t: 'join_voice', channel: 'minecraft' });
   assert.deepEqual((await b.next('prox')).gains, { anna: 0.25 });
+
+  // icona del canale, sticker (mandato e scaricato) e cancellazione del canale
+  await b.next('channels'); // quello della creazione
+  d.send({ t: 'channel_icon', channel: 'minecraft', icon: '🎮' });
+  assert.deepEqual((await b.next('channels')).icons, { minecraft: '🎮' });
+  d.send({ t: 'channel_icon', channel: 'minecraft', icon: '<script>' });
+  assert.equal((await d.next('error')).text, 'Icona non valida');
+  const gif = Buffer.from('R0lGODlhAQABAAAAACw=', 'base64');
+  d.send({ t: 'add_sticker', data: 'data:image/svg+xml;base64,PHN2Zz4=' });
+  assert.match((await d.next('error')).text, /^Sticker/);
+  d.send({ t: 'add_sticker', data: 'data:image/gif;base64,' + gif.toString('base64') });
+  const [st] = (await b.next('stickers')).stickers;
+  assert.equal(st.user, 'anna');
+  const res = await fetch(`http://127.0.0.1:${PORT}/sticker/${st.id}`);
+  assert.equal(res.headers.get('content-type'), 'image/gif');
+  assert.deepEqual(Buffer.from(await res.arrayBuffer()), gif);
+  d.send({ t: 'msg', channel: 'minecraft', sticker: st.id });
+  const sm = await b.next('msg');
+  assert.equal(sm.sticker, st.id); assert.equal(sm.text, '[sticker]');
+  b.send({ t: 'delete_sticker', id: st.id }); // non è suo: resta
+  assert.equal((await b.next('stickers')).stickers.length, 1);
+  d.send({ t: 'delete_channel', channel: 'generale' });
+  assert.match((await d.next('error')).text, /generale/);
+  assert.equal(b.last('state').voice.bruno, 'minecraft'); // bruno è in chiamata lì...
+  d.send({ t: 'delete_channel', channel: 'minecraft' });
+  assert.deepEqual((await b.next('channels')).channels, ['generale']);
+  await new Promise(r => setTimeout(r, 100));
+  assert.equal(b.last('state').voice.bruno, undefined); // ...e col canale cancellato ne è uscito
 
   console.log('OK: tutte le prove passate');
 } finally { srv.kill(); fakeMc.close(); }

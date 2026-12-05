@@ -2,7 +2,7 @@
 <html lang="it" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob:; connect-src ws: wss:">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; img-src 'self' data: blob: https://cullary-xandred.duckdns.org:16443 http://127.0.0.1:*; connect-src ws: wss:">
 <title>Cullary</title>
 <link rel="stylesheet" href="style.css">
 </head>
@@ -67,12 +67,19 @@
       <button id="back" class="icon-btn" aria-label="Torna ai canali"><i data-icon="back"></i></button>
       <h3 id="chat-title"></h3>
       <span class="spacer"></span>
+      <button id="chan-settings" class="icon-btn" title="Impostazioni del canale" aria-label="Impostazioni del canale"><i data-icon="settings"></i></button>
       <button id="join-current" class="primary"><i data-icon="volume"></i><span class="txt">Entra in chiamata</span></button>
       <button id="close-chat" class="icon-btn" title="Nascondi chat (Ctrl+Shift+C)" aria-label="Nascondi chat"><i data-icon="x"></i></button>
     </header>
     <ul id="messages"></ul>
+    <div id="tray" hidden>
+      <nav class="tabs" role="tablist"><button type="button" role="tab" data-tray="emoji">😀 Emoji</button><button type="button" role="tab" data-tray="stickers">🖼 Sticker</button></nav>
+      <div id="emoji-grid" class="grid"></div>
+      <div id="sticker-grid" class="grid"></div>
+    </div>
     <form id="chat">
-      <input id="text" placeholder="Scrivi un messaggio…" maxlength="2000" autocomplete="off" aria-label="Messaggio">
+      <button type="button" id="open-tray" class="icon-btn" title="Emoji e sticker" aria-label="Emoji e sticker" aria-expanded="false">😀</button>
+      <textarea id="text" rows="1" placeholder="Scrivi un messaggio…" maxlength="2000" autocomplete="off" aria-label="Messaggio"></textarea>
       <button class="primary icon-btn" aria-label="Invia"><i data-icon="send"></i></button>
     </form>
   </section>
@@ -89,6 +96,33 @@
   <h3>Scegli cosa condividere</h3>
   <div id="picker-grid"></div>
   <form method="dialog"><button>Annulla</button></form>
+</dialog>
+
+<dialog id="chan-dialog" aria-label="Impostazioni del canale">
+  <h3 id="cd-title"></h3>
+  <div class="preview"><span id="cd-preview"></span><small>L'icona del canale la vedono tutti</small></div>
+  <label>Icona: un'emoji <input id="cd-emoji" maxlength="16" placeholder="es. 🎮"></label>
+  <div class="row">
+    <label class="file">🖼 Usa un'immagine…<input id="cd-image" type="file" accept="image/png,image/jpeg,image/webp,image/gif"></label>
+    <button id="cd-icon-remove" type="button">Icona normale</button>
+  </div>
+  <button id="cd-icon-save" class="primary" type="button">Salva icona</button>
+  <hr>
+  <h4>Notifiche (solo su questo dispositivo)</h4>
+  <label>Suono dei nuovi messaggi
+    <select id="cd-sound">
+      <option value="ding">Ding</option>
+      <option value="pop">Pop</option>
+      <option value="chime">Campanello</option>
+      <option value="none">Nessun suono</option>
+    </select>
+  </label>
+  <button id="cd-sound-test" type="button">🔔 Prova suono</button>
+  <label class="check"><input type="checkbox" id="cd-popup"> Notifica quando Cullary non è aperto davanti</label>
+  <hr>
+  <button id="cd-delete" class="danger" type="button">Cancella il canale</button>
+  <p class="hint" id="cd-delete-hint">Spariscono il canale e tutti i suoi messaggi, per tutti.</p>
+  <form method="dialog" class="close"><button aria-label="Chiudi">✕</button></form>
 </dialog>
 
 <dialog id="settings" aria-label="Impostazioni">
@@ -150,6 +184,12 @@
         </select>
       </label>
       <label>Colore principale <input type="color" id="accent"></label>
+      <label>Data e ora dei messaggi
+        <select id="times">
+          <option value="always">Sempre visibili</option>
+          <option value="hold">Nascoste: tieni premuto un messaggio per vederle</option>
+        </select>
+      </label>
       <label>Dimensione del testo <span class="row"><input type="range" id="font-size" min="12" max="20"><output id="font-size-out"></output></span></label>
       <p class="hint">Scorciatoie: Ctrl+Shift+M microfono · Ctrl+Shift+D silenzia audio · Ctrl+Shift+C chat · Ctrl+, impostazioni · doppio clic su un riquadro per lo schermo intero.</p>
     </section>

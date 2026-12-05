@@ -32,6 +32,8 @@ let ICE = [{ urls: 'stun:stun.l.google.com:19302' }]; // sostituito dai server T
 // (devServer: solo per i test in locale)
 const SERVER = localStorage.devServer || 'wss://cullary-xandred.duckdns.org:16443';
 let ws, me = null, current = null, myVoice = null, channels = [], voice = {}, online = [], profiles = {}, msgs = [];
+let icons = {}, stickers = [];  // icona per canale (emoji o immagine) e sticker di tutti: [{ id, user }]
+const stickerUrl = id => SERVER.replace(/^ws/, 'http') + '/sticker/' + id;
 const peers = new Map();   // nome -> { name, pc, polite, makingOffer, ignoreOffer, senders }
 const tiles = new Map();   // stream.id -> riquadro
 const kinds = new Map();   // stream.id remoto -> mic | cam | screen | app | audio (lo dice chi invia)
@@ -43,7 +45,8 @@ let deafened = false, chatUnseen = 0;
 
 // ---------- preferenze salvate su questo PC ----------
 const prefs = Object.assign(
-  { mic: null, out: null, cam: null, ns: true, ec: true, agc: true, micGain: 100, theme: 'dark', accent: '#b49cff', fontSize: 15, chatOpen: true, volumes: {} },
+  { mic: null, out: null, cam: null, ns: true, ec: true, agc: true, micGain: 100, theme: 'dark', accent: '#b49cff', fontSize: 15, chatOpen: true, volumes: {},
+    times: 'always', notify: {} }, // notify: canale -> { sound: ding|pop|chime|none, popup: bool }
   (() => { try { return JSON.parse(localStorage.prefs || '{}'); } catch { return {}; } })());
 if (prefs.accent === '#5865f2') prefs.accent = '#b49cff'; // vecchio colore predefinito -> quello della nuova interfaccia
 const savePrefs = () => (localStorage.prefs = JSON.stringify(prefs));
@@ -85,11 +88,18 @@ function handle(m) {
       break;
     case 'ready':
       me = m.user; localStorage.token = m.token; channels = m.channels; profiles = m.profiles || {}; if (m.ice) ICE = m.ice;
+      icons = m.icons || {}; stickers = m.stickers || [];
       $('#login').hidden = true; $('#app').hidden = false;
-      renderMe();
+      renderMe(); renderStickers();
       select(channels.includes(current) ? current : channels[0]);
       break;
-    case 'channels': channels = m.channels; renderChannels(); break;
+    case 'channels':
+      channels = m.channels; icons = m.icons || {};
+      if (myVoice && !channels.includes(myVoice)) { leaveVoice(true); status('Il canale della chiamata è stato cancellato'); }
+      if (!channels.includes(current)) { $('#chan-dialog').close(); select(channels[0]); }
+      else renderChannels();
+      break;
+    case 'stickers': stickers = m.stickers; renderStickers(); break;
     case 'state': voice = m.voice; online = m.online; renderChannels(); syncPeers(); break;
     case 'profile': profiles[m.user] = m.profile; refreshNames(); break;
     case 'history':
@@ -98,6 +108,7 @@ function handle(m) {
       renderMessages();
       break;
     case 'msg':
+      if (m.user !== me) notify(m);
       if (m.channel !== current) { unread.add(m.channel); renderChannels(); break; }
       addMsg(m);
       if (myVoice && !prefs.chatOpen) { chatUnseen++; $('#toggle-chat').dataset.badge = chatUnseen; }
@@ -147,8 +158,9 @@ function renderChannels() {
     const inCall = myVoice === c, members = membersOf(c);
     const li = el('li', { className: `chan ${c === current ? 'active' : ''} ${unread.has(c) ? 'unread' : ''}` },
       el('div', { className: 'chan-row' },
-        el('button', { className: 'chan-name', title: 'Apri la chat di ' + c, onclick: () => { select(c); document.body.classList.add('show-chat'); } }, icon('volume'), c),
+        el('button', { className: 'chan-name', title: 'Apri la chat di ' + c, onclick: () => openChat(c) }, chanIcon(c), el('span', { textContent: c })),
         ...(members.length ? [el('span', { className: 'badge', textContent: 'LIVE' })] : []),
+        el('button', { className: 'chan-chat icon-btn', title: 'Entra solo nella chat', ariaLabel: 'Entra solo nella chat di ' + c, onclick: () => openChat(c) }, icon('message')),
         el('button', { className: 'chan-join' + (inCall ? ' leave' : ''), textContent: inCall ? 'Esci' : 'Entra', ariaLabel: (inCall ? 'Esci dalla chiamata ' : 'Entra in chiamata ') + c, onclick: () => inCall ? leaveVoice() : joinVoice(c) })));
     if (members.length) li.append(el('div', { className: 'members' }, ...members.map(u => person(u, 'small'))));
     return li;
@@ -161,6 +173,18 @@ function renderChannels() {
   $('#call-info').textContent = myVoice ? `In chiamata · ${n} ${n === 1 ? 'partecipante' : 'partecipanti'}` : '';
 }
 $('#search').oninput = () => renderChannels();
+// icona del canale: quella scelta (emoji o immagine) o l'altoparlante
+function chanIcon(c, big) {
+  const v = icons[c], cls = 'chan-icon' + (big ? ' big' : '');
+  if (!v) return el('span', { className: cls }, icon('volume'));
+  return v.startsWith('data:') ? el('span', { className: cls }, el('img', { src: v, alt: '' })) : el('span', { className: cls, textContent: v });
+}
+// solo la chat, senza entrare in chiamata (in chiamata la chat si apre sopra/accanto)
+function openChat(c) {
+  select(c);
+  document.body.classList.add('show-chat');
+  if (myVoice) setChat(true);
+}
 $('#add-channel').onclick = () => $('#new-channel').focus();
 
 function select(c) {
@@ -171,9 +195,19 @@ function select(c) {
   renderChannels();
 }
 
-const msgEl = m => el('li', { className: 'msg' }, avatar(m.user),
-  el('div', {}, el('div', { className: 'msg-head' }, el('b', { textContent: displayName(m.user) }), el('time', { textContent: new Date(m.ts).toLocaleString() })),
-    el('div', { className: 'msg-text', textContent: m.text })));
+function msgEl(m) {
+  const body = m.sticker
+    ? el('img', { className: 'sticker', src: stickerUrl(m.sticker), alt: 'sticker', loading: 'lazy', onerror: e => e.target.replaceWith('[sticker cancellato]') })
+    : m.text;
+  const li = el('li', { className: 'msg' }, avatar(m.user),
+    el('div', {}, el('div', { className: 'msg-head' }, el('b', { textContent: displayName(m.user) }), el('time', { textContent: new Date(m.ts).toLocaleString() })),
+      el('div', { className: 'msg-text' }, body)));
+  // data e ora nascoste (Aspetto): tenendo premuto il messaggio compaiono per qualche secondo
+  let hold;
+  li.onpointerdown = () => { hold = setTimeout(() => { li.classList.add('show-time'); setTimeout(() => li.classList.remove('show-time'), 4000); }, 350); };
+  li.onpointerup = li.onpointerleave = () => clearTimeout(hold);
+  return li;
+}
 function renderMessages() {
   const list = $('#messages');
   list.replaceChildren(...msgs.map(msgEl));
@@ -192,6 +226,131 @@ $('#chat').onsubmit = e => {
   const text = $('#text').value.trim();
   if (text) send({ t: 'msg', channel: current, text });
   $('#text').value = '';
+  growText();
+};
+// Invio manda il messaggio solo con una tastiera vera (PC): sulla tastiera del telefono va a capo e si manda con ➤.
+// Su PC Maiusc+Invio va a capo.
+const touch = matchMedia('(pointer: coarse)');
+$('#text').onkeydown = e => {
+  if (e.key === 'Enter' && !e.shiftKey && !e.isComposing && !touch.matches) { e.preventDefault(); $('#chat').requestSubmit(); }
+};
+const growText = () => { const t = $('#text'); t.style.height = 'auto'; t.style.height = Math.min(t.scrollHeight, 160) + 'px'; };
+$('#text').oninput = growText;
+
+// ---------- emoji e sticker ----------
+const EMOJI = ('😀 😃 😄 😁 😆 😅 🤣 😂 🙂 🙃 😉 😊 😇 🥰 😍 🤩 😘 😋 😛 😜 🤪 😝 🤑 🤗 🤭 🤫 🤔 🤐 🤨 😐 😑 😶 😏 😒 🙄 😬 😮‍💨 🤥 😌 😔 😪 🤤 😴 😷 🤒 🤕 🤢 🤮 🥵 🥶 🥴 😵 🤯 🤠 🥳 😎 🤓 🧐 😕 😟 🙁 😮 😯 😲 😳 🥺 😦 😧 😨 😰 😥 😢 😭 😱 😖 😣 😞 😓 😩 😫 🥱 😤 😡 😠 🤬 😈 👿 💀 ☠️ 💩 🤡 👹 👻 👽 🤖 😺 😸 😹 😻 🙈 🙉 🙊 ' +
+  '👋 🤚 ✋ 🖖 👌 🤌 🤏 ✌️ 🤞 🤟 🤘 🤙 👈 👉 👆 👇 ☝️ 👍 👎 ✊ 👊 🤛 🤜 👏 🙌 👐 🤲 🤝 🙏 💪 🫡 🫶 👀 🧠 ' +
+  '❤️ 🧡 💛 💚 💙 💜 🖤 🤍 💔 ❣️ 💕 💯 💢 💥 💫 💦 💨 🔥 ✨ ⭐ 🌟 ⚡ 🎉 🎊 🎁 🏆 🥇 🎮 🕹️ 🎧 🎤 🎵 🎶 📺 💻 📱 ⏰ 💡 💰 🍕 🍔 🍟 🌭 🍿 🍩 🍪 🎂 🍰 🍫 🍺 🍻 🥂 ☕ 🧃 ⚽ 🏀 🎯 🎲 ♟️ 🚗 🚀 ✈️ 🏠 🌍 🌙 ☀️ 🌈 ❄️ 🌧️ 🐶 🐱 🐭 🐰 🦊 🐻 🐼 🐸 🐵 🐔 🐧 🦄 🐝 🦋 🐍 🐢 🐙 🦈 ✅ ❌ ❓ ❗ ⚠️ 🚫 💤 🆗 🆒').split(' ');
+$('#emoji-grid').append(...EMOJI.map(e => el('button', { type: 'button', textContent: e, onclick: () => insertText(e) })));
+function insertText(s) {
+  const t = $('#text'), a = t.selectionStart ?? t.value.length, b = t.selectionEnd ?? a;
+  t.value = t.value.slice(0, a) + s + t.value.slice(b);
+  t.selectionStart = t.selectionEnd = a + s.length;
+  if (!touch.matches) t.focus(); // sul telefono non riapre la tastiera a ogni emoji
+  growText();
+}
+function openTray(tab) {
+  const open = tab !== false;
+  $('#tray').hidden = !open; $('#open-tray').setAttribute('aria-expanded', open);
+  if (!open) return;
+  $$('[data-tray]').forEach(b => b.setAttribute('aria-selected', b.dataset.tray === tab));
+  $('#emoji-grid').hidden = tab !== 'emoji'; $('#sticker-grid').hidden = tab !== 'stickers';
+  prefs.tray = tab; savePrefs();
+}
+$('#open-tray').onclick = () => openTray($('#tray').hidden ? prefs.tray || 'emoji' : false);
+$$('[data-tray]').forEach(b => (b.onclick = () => openTray(b.dataset.tray)));
+document.addEventListener('pointerdown', e => { if (!$('#tray').hidden && !e.target.closest('#tray, #open-tray')) openTray(false); });
+
+// sticker di tutti: tocca per mandarlo, tasto destro / tieni premuto per cancellarne uno tuo; + per aggiungerne
+function renderStickers() {
+  const add = el('label', { className: 'add-sticker', title: 'Aggiungi uno sticker (PNG, JPEG, WebP, GIF animate)' }, '+',
+    el('input', { type: 'file', accept: 'image/png,image/jpeg,image/webp,image/gif', onchange: e => { const f = e.target.files[0]; e.target.value = ''; if (f) addSticker(f); } }));
+  $('#sticker-grid').replaceChildren(add, ...stickers.slice().reverse().map(s => el('button', {
+    type: 'button', title: s.user === me ? 'Tasto destro o tieni premuto per cancellarlo' : 'di ' + displayName(s.user),
+    onclick: () => { send({ t: 'msg', channel: current, sticker: s.id }); openTray(false); },
+    oncontextmenu: e => { e.preventDefault(); if (s.user === me && confirm('Cancellare questo sticker per tutti?')) send({ t: 'delete_sticker', id: s.id }); },
+  }, el('img', { src: stickerUrl(s.id), alt: 'sticker', loading: 'lazy' }))));
+}
+const STICKER_MAX = 512 * 1024;
+async function addSticker(f) {
+  try {
+    let data;
+    // GIF e WebP così come sono (restano animate); le altre immagini, o se troppo grandi, ridotte a 256 px
+    if (['image/gif', 'image/webp'].includes(f.type) && f.size <= STICKER_MAX) data = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = rej; r.readAsDataURL(f); });
+    else if (f.type === 'image/gif') return status('GIF animata troppo grande: al massimo 512 KB');
+    else data = await shrinkImage(f, 256, false);
+    send({ t: 'add_sticker', data });
+    status('Sticker aggiunto ✓');
+  } catch { status('Immagine non valida'); }
+}
+
+// ---------- notifiche per canale ----------
+const notifyPrefs = c => ({ sound: 'ding', popup: true, ...prefs.notify[c] });
+const SOUNDS = { ding: [[880, 0], [660, .15]], pop: [[520, 0]], chime: [[660, 0], [880, .12], [1320, .24]] };
+function playSound(name) {
+  const notes = SOUNDS[name];
+  if (!notes) return;
+  const id = prefs.out?.id;
+  const ac = new AudioContext(id && id !== 'default' ? { sinkId: id } : {}), t = ac.currentTime;
+  for (const [f, at] of notes) {
+    const o = ac.createOscillator(), g = ac.createGain();
+    o.frequency.value = f;
+    g.gain.setValueAtTime(0.15, t + at); g.gain.exponentialRampToValueAtTime(0.001, t + at + 0.4);
+    o.connect(g).connect(ac.destination); o.start(t + at); o.stop(t + at + 0.4);
+  }
+  setTimeout(() => ac.close(), 1200);
+}
+function notify(m) {
+  const away = document.hidden || !document.hasFocus();
+  if (!away && m.channel === current && (!myVoice || prefs.chatOpen)) return; // lo stai già guardando
+  const n = notifyPrefs(m.channel);
+  if (!n.popup || !away) return deafened || playSound(n.sound);
+  // fuori da Cullary: notifica di sistema (su Android col suono di sistema, se il canale non è silenzioso)
+  if (native.notify) return native.notify(`${displayName(m.user)} · #${m.channel}`, m.sticker ? 'Sticker' : m.text.slice(0, 200), n.sound !== 'none');
+  if (!deafened) playSound(n.sound);
+  const title = `${displayName(m.user)} · #${m.channel}`, body = m.sticker ? 'Sticker' : m.text.slice(0, 200);
+  if (window.Notification?.permission === 'granted') {
+    const pop = new Notification(title, { body, silent: true, icon: 'icon.png' });
+    pop.onclick = () => { window.focus(); openChat(m.channel); };
+  }
+}
+if (window.Notification?.permission === 'default') Notification.requestPermission();
+
+// ---------- impostazioni del canale: icona, notifiche, cancellazione ----------
+let cdIcon = null;
+$('#chan-settings').onclick = () => {
+  const c = current, n = notifyPrefs(c);
+  cdIcon = icons[c] || null;
+  $('#cd-title').textContent = '#' + c;
+  $('#cd-emoji').value = cdIcon?.startsWith('data:') ? '' : cdIcon || '';
+  $('#cd-sound').value = n.sound; $('#cd-popup').checked = n.popup;
+  const main = c.toLowerCase() === 'generale';
+  $('#cd-delete').hidden = main; $('#cd-delete-hint').hidden = main;
+  previewIcon();
+  $('#chan-dialog').showModal();
+};
+function previewIcon() {
+  const saved = icons[current];
+  icons[current] = cdIcon;
+  $('#cd-preview').replaceChildren(chanIcon(current, true));
+  icons[current] = saved;
+}
+$('#cd-emoji').oninput = e => { cdIcon = e.target.value.trim() || null; previewIcon(); };
+$('#cd-image').onchange = async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  try { cdIcon = await shrinkImage(f); $('#cd-emoji').value = ''; previewIcon(); } catch { status('Immagine non valida'); }
+};
+$('#cd-icon-remove').onclick = () => { cdIcon = null; $('#cd-emoji').value = ''; previewIcon(); };
+$('#cd-icon-save').onclick = () => { send({ t: 'channel_icon', channel: current, icon: cdIcon }); status('Icona salvata ✓'); };
+const saveNotify = () => { prefs.notify[current] = { sound: $('#cd-sound').value, popup: $('#cd-popup').checked }; savePrefs(); };
+$('#cd-sound').onchange = () => { saveNotify(); playSound($('#cd-sound').value); };
+$('#cd-popup').onchange = () => { saveNotify(); if ($('#cd-popup').checked && window.Notification?.permission === 'default') Notification.requestPermission(); };
+$('#cd-sound-test').onclick = () => playSound($('#cd-sound').value);
+$('#cd-delete').onclick = () => {
+  if (!confirm(`Cancellare #${current} e tutti i suoi messaggi? Non si può annullare, e sparisce per tutti.`)) return;
+  send({ t: 'delete_channel', channel: current });
+  $('#chan-dialog').close();
 };
 $('#new-channel').onkeydown = e => {
   if (e.key !== 'Enter' || !e.target.value.trim()) return;
@@ -694,10 +853,14 @@ $('#pf-avatar').onchange = async e => {
 };
 $('#pf-avatar-remove').onclick = () => { pfAvatar = null; previewProfile(); };
 $('#pf-save').onclick = () => { send({ t: 'profile', ...previewProfile() }); status('Profilo salvato ✓'); };
-async function shrinkImage(file) { // ritaglio quadrato al centro, 128 px, WebP: ~10 KB
+// avatar e icone: ritaglio quadrato al centro, 128 px, WebP (~10 KB). Sticker: proporzioni intatte, lato massimo 256 px.
+async function shrinkImage(file, size = 128, square = true) {
   const img = await createImageBitmap(file), s = Math.min(img.width, img.height);
-  const c = el('canvas', { width: 128, height: 128 });
-  c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, 128, 128);
+  const k = Math.min(1, size / Math.max(img.width, img.height));
+  const [w, h] = square ? [size, size] : [Math.round(img.width * k), Math.round(img.height * k)];
+  const c = el('canvas', { width: w, height: h });
+  if (square) c.getContext('2d').drawImage(img, (img.width - s) / 2, (img.height - s) / 2, s, s, 0, 0, w, h);
+  else c.getContext('2d').drawImage(img, 0, 0, w, h);
   return c.toDataURL('image/webp', 0.85);
 }
 
@@ -802,7 +965,10 @@ function applyLook() {
   const [r, g, b] = prefs.accent.match(/\w\w/g).map(h => parseInt(h, 16));
   root.style.setProperty('--on-accent', r * .299 + g * .587 + b * .114 > 150 ? '#17121f' : '#fff');
   root.style.fontSize = prefs.fontSize + 'px';
+  document.body.classList.toggle('hide-times', prefs.times === 'hold');
 }
+$('#times').value = prefs.times;
+$('#times').onchange = e => { prefs.times = e.target.value; savePrefs(); applyLook(); };
 $('#theme').value = prefs.theme;
 $('#accent').value = prefs.accent;
 $('#font-size').value = prefs.fontSize; $('#font-size-out').value = prefs.fontSize + ' px';
