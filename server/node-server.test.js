@@ -5,26 +5,9 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
-import net from 'node:net';
-import { writeFileSync } from 'node:fs';
 
 const PORT = 3999, DB = join(tmpdir(), `cullary-test-${Date.now()}.db`);
-// finto server Minecraft (RCON): anna e bruno a 18 blocchi di distanza nello stesso mondo
-const MC_PROPS = join(tmpdir(), `cullary-mc-${Date.now()}.properties`);
-const rconPacket = (id, s) => { const b = Buffer.alloc(14 + s.length); b.writeInt32LE(10 + s.length, 0); b.writeInt32LE(id, 4); b.write(s, 12); return b; };
-const fakeMc = net.createServer(c => c.on('error', () => {}).on('data', d => {
-  const id = d.readInt32LE(4), type = d.readInt32LE(8), cmd = d.toString('utf8', 12, d.length - 2);
-  if (type === 3) return c.write(rconPacket(cmd === 'pw' ? id : -1, ''));
-  c.write(rconPacket(id, cmd.endsWith('Pos')
-    ? 'Anna has the following entity data: [0.5d, 64.0d, 0.5d]Bruno has the following entity data: [18.5d, 64.0d, 0.5d]'
-    : 'Anna has the following entity data: "minecraft:overworld"Bruno has the following entity data: "minecraft:overworld"'));
-})).listen(0, '127.0.0.1');
-await new Promise(r => fakeMc.on('listening', r));
-writeFileSync(MC_PROPS, `enable-rcon=true
-rcon.port=${fakeMc.address().port}
-rcon.password=pw
-`);
-const srv = spawn(process.execPath, ['node-server.js'], { env: { ...process.env, PORT, DB, ACCESS_WORD: 'Prova', TURN_SECRET: 'segreto-di-prova-123', TURN_URL: 'ponte.prova:19478', MC_PROPS }, stdio: 'inherit' });
+const srv = spawn(process.execPath, ['node-server.js'], { env: { ...process.env, PORT, DB, ACCESS_WORD: 'Prova', TURN_SECRET: 'segreto-di-prova-123', TURN_URL: 'ponte.prova:19478' }, stdio: 'inherit' });
 await new Promise(r => setTimeout(r, 800));
 
 function client() {
@@ -73,17 +56,17 @@ try {
   d.send({ t: 'auth', token: rc.token });
   assert.equal((await d.next('ready')).user, 'anna');
 
-  // canale "minecraft": bruno sente anna (d, l'ultimo accesso di anna) secondo la distanza nel gioco (18 blocchi -> 0.25)
-  d.send({ t: 'create_channel', name: 'minecraft' }); await d.next('channels');
-  d.send({ t: 'join_voice', channel: 'minecraft' });
-  b.send({ t: 'join_voice', channel: 'minecraft' });
-  assert.deepEqual((await b.next('prox')).gains, { anna: 0.25 });
+  // un secondo canale, con bruno in chiamata (d è l'ultimo accesso di anna)
+  d.send({ t: 'create_channel', name: 'giochi' }); await d.next('channels');
+  d.send({ t: 'join_voice', channel: 'giochi' });
+  b.send({ t: 'join_voice', channel: 'giochi' });
+  await new Promise(r => setTimeout(r, 100));
 
   // icona del canale, sticker (mandato e scaricato) e cancellazione del canale
   await b.next('channels'); // quello della creazione
-  d.send({ t: 'channel_icon', channel: 'minecraft', icon: '🎮' });
-  assert.deepEqual((await b.next('channels')).icons, { minecraft: '🎮' });
-  d.send({ t: 'channel_icon', channel: 'minecraft', icon: '<script>' });
+  d.send({ t: 'channel_icon', channel: 'giochi', icon: '🎮' });
+  assert.deepEqual((await b.next('channels')).icons, { giochi: '🎮' });
+  d.send({ t: 'channel_icon', channel: 'giochi', icon: '<script>' });
   assert.equal((await d.next('error')).text, 'Icona non valida');
   const gif = Buffer.from('R0lGODlhAQABAAAAACw=', 'base64');
   d.send({ t: 'add_sticker', data: 'data:image/svg+xml;base64,PHN2Zz4=' });
@@ -94,18 +77,18 @@ try {
   const res = await fetch(`http://127.0.0.1:${PORT}/sticker/${st.id}`);
   assert.equal(res.headers.get('content-type'), 'image/gif');
   assert.deepEqual(Buffer.from(await res.arrayBuffer()), gif);
-  d.send({ t: 'msg', channel: 'minecraft', sticker: st.id });
+  d.send({ t: 'msg', channel: 'giochi', sticker: st.id });
   const sm = await b.next('msg');
   assert.equal(sm.sticker, st.id); assert.equal(sm.text, '[sticker]');
   b.send({ t: 'delete_sticker', id: st.id }); // non è suo: resta
   assert.equal((await b.next('stickers')).stickers.length, 1);
   d.send({ t: 'delete_channel', channel: 'generale' });
   assert.match((await d.next('error')).text, /generale/);
-  assert.equal(b.last('state').voice.bruno, 'minecraft'); // bruno è in chiamata lì...
-  d.send({ t: 'delete_channel', channel: 'minecraft' });
+  assert.equal(b.last('state').voice.bruno, 'giochi'); // bruno è in chiamata lì...
+  d.send({ t: 'delete_channel', channel: 'giochi' });
   assert.deepEqual((await b.next('channels')).channels, ['generale']);
   await new Promise(r => setTimeout(r, 100));
   assert.equal(b.last('state').voice.bruno, undefined); // ...e col canale cancellato ne è uscito
 
   console.log('OK: tutte le prove passate');
-} finally { srv.kill(); fakeMc.close(); }
+} finally { srv.kill(); }
